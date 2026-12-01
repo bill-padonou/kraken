@@ -1,8 +1,16 @@
+name: kraken
+
 on:
   workflow_call:
+    secrets:
+      KRAKEN_DEPLOY_KEY:
+        required: false
+
 jobs:
   lint-test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -18,23 +26,84 @@ jobs:
         with:
           name: test-report
           path: reports/junit.xml
+
   build-push:
     needs: lint-test
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v7
+      - name: Nom d'image en minuscules (GHCR l'exige)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - uses: docker/login-action@v4
+        if: github.ref == 'refs/heads/main'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: |
-          docker build \
-            -t ghcr.io/${{ github.repository_owner }}/kraken-bootstrap:${{ github.sha }} \
-            --label org.opencontainers.image.revision=${{ github.sha }} \
-            --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} .
-      - if: github.ref == 'refs/heads/main'
-        run: docker push ghcr.io/${{ github.repository_owner }}/kraken-bootstrap:${{ github.sha }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: ${{ github.ref == 'refs/heads/main' }}
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+  deploy:
+    needs: build-push
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: kraken-deploy-${{ github.repository_owner }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - name: Kraken repo (render_dag.py)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/kraken
+          path: kraken
+      - name: deployments repo (deploy key)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/deployments
+          ssh-key: ${{ secrets.KRAKEN_DEPLOY_KEY }}
+          path: deployments
+      - name: Rendre le DAG et le pousser
+        env:
+          DAG_ID: ${{ github.event.repository.name }}
+          IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ ! -f kraken.yml ]; then
+            echo "Pas de kraken.yml : pas de déploiement"
+            exit 0
+          fi
+          pip install -q pyyaml==6.0.3
+          python3 kraken/scripts/render_dag.py \
+            --manifest kraken.yml \
+            --dag-id "$DAG_ID" \
+            --image "${IMAGE,,}" \
+            --commit "$GITHUB_SHA" \
+            --out-dir deployments/dags
+          cd deployments
+          git config user.name "kraken-bot"
+          git config user.email "kraken-bot@users.noreply.github.com"
+          git add dags/
+          if git diff --cached --quiet; then
+            echo "DAG inchangé"
+            exit 0
+          fi
+          git commit -m "deploy ${DAG_ID} ${GITHUB_SHA}"
+          for essai in 1 2 3; do
+            if git pull --rebase -q origin main && git push -q origin HEAD:main; then
+              echo "DAG poussé (essai $essai)"
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            sleep 5
+          done
+          echo "Échec du push vers deployments après 3 essais"
+          exit 1
