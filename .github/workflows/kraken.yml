@@ -31,7 +31,19 @@ jobs:
           echo "Type détecté : $JOB_TYPE"
           echo "job_type=$JOB_TYPE" >> "$GITHUB_OUTPUT"
 
-  
+      # Gate bloquant (sujet p.8) : un manifeste invalide fait échouer detect,
+      # donc lint-test, build-push et deploy (qui en dépendent) ne tournent pas.
+      # Même script et mêmes règles que le deploy : render_dag.py en mode --check.
+      - name: Valider le manifeste kraken.yml
+        run: |
+          if [ ! -f kraken.yml ]; then
+            echo "Pas de kraken.yml : rien à valider (pas de déploiement)"
+            exit 0
+          fi
+          pip install -q pyyaml==6.0.3 jsonschema==4.26.0
+          python3 kraken/scripts/render_dag.py --check --manifest kraken.yml
+
+
   lint-test:
     needs: detect
     runs-on: ubuntu-latest
@@ -227,7 +239,7 @@ jobs:
             echo "Pas de kraken.yml : pas de déploiement"
             exit 0
           fi
-          pip install -q pyyaml==6.0.3
+          pip install -q pyyaml==6.0.3 jsonschema==4.26.0
           python3 kraken/scripts/render_dag.py \
             --manifest kraken.yml \
             --dag-id "$DAG_ID" \

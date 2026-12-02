@@ -1,1 +1,10 @@
 .venv/
+
+# Caches Python et pytest
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Sorties locales (tests, notebooks exécutés)
+test-output/
+*.executed.ipynb

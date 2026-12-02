@@ -1,11 +1,20 @@
 """Génère le DAG Airflow d'un job Kraken à partir de son kraken.yml."""
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
 
+import jsonschema
 import yaml
+
+# Le schéma vit dans le dépôt kraken : scripts/../schema/kraken.schema.json
+SCHEMA_PATH = Path(__file__).resolve().parent.parent / "schema" / "kraken.schema.json"
+# Valeurs factices pour --check : elles satisfont DAG_ID, IMAGE et COMMIT.
+CHECK_DAG_ID = "check"
+CHECK_COMMIT = "0000000"
+CHECK_IMAGE = f"ghcr.io/kraken/check:{CHECK_COMMIT}"
 
 TEMPLATE = """from datetime import datetime, timedelta
 
@@ -113,20 +122,57 @@ def render(manifest: dict | None, dag_id: str, image: str, commit: str) -> str:
     )
 
 
+def validate_schema(manifest: object, schema_path: Path = SCHEMA_PATH) -> None:
+    """Valide le manifeste contre schema/kraken.schema.json ; lève ValueError sinon."""
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    validator = jsonschema.Draft202012Validator(schema)
+    errors = sorted(validator.iter_errors(manifest), key=lambda e: list(e.absolute_path))
+    if errors:
+        lines = []
+        for error in errors:
+            where = ".".join(str(p) for p in error.absolute_path) or "(racine)"
+            lines.append(f"  - {where} : {error.message}")
+        raise ValueError("kraken.yml ne respecte pas le schéma :\n" + "\n".join(lines))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True)
-    parser.add_argument("--dag-id", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--commit", required=True)
-    parser.add_argument("--out-dir", required=True)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="valide le manifeste (schéma + règles de render) sans écrire de DAG",
+    )
+    parser.add_argument("--dag-id")
+    parser.add_argument("--image")
+    parser.add_argument("--commit")
+    parser.add_argument("--out-dir")
     args = parser.parse_args()
+
+    if not args.check:
+        missing = [
+            f"--{name.replace('_', '-')}"
+            for name in ("dag_id", "image", "commit", "out_dir")
+            if getattr(args, name) is None
+        ]
+        if missing:
+            parser.error(f"arguments requis sans --check : {', '.join(missing)}")
+
     try:
         manifest = yaml.safe_load(Path(args.manifest).read_text(encoding="utf-8"))
-        code = render(manifest, args.dag_id, args.image, args.commit)
+        validate_schema(manifest)
+        if args.check:
+            render(manifest, CHECK_DAG_ID, CHECK_IMAGE, CHECK_COMMIT)
+        else:
+            code = render(manifest, args.dag_id, args.image, args.commit)
     except (OSError, yaml.YAMLError, ValueError) as err:
         print(f"ERREUR : {err}", file=sys.stderr)
         sys.exit(1)
+
+    if args.check:
+        print(f"{args.manifest} : manifeste valide")
+        return
+
     out_file = Path(args.out_dir) / f"{args.dag_id}.py"
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(code, encoding="utf-8")
