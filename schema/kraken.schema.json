@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/efrei-m2-kraken-bill-carel-hatim/kraken/schema/kraken.schema.json",
+  "title": "Manifeste Kraken (kraken.yml)",
+  "description": "Décrit comment un job est planifié dans Airflow. Voir le sujet, page Manifeste.",
+  "type": "object",
+  "required": ["schedule"],
+  "additionalProperties": false,
+  "properties": {
+    "schedule": {
+      "description": "Cron à 5 champs (minute heure jour mois jour-semaine) ou preset Airflow.",
+      "type": "string",
+      "pattern": "^(@(once|hourly|daily|weekly|monthly|yearly)|[0-9*/,-]+( [0-9*/,-]+){4})$"
+    },
+    "retries": {
+      "description": "Nombre de nouvelles tentatives après un échec. Au plus 10 (même borne que LIMITS dans scripts/render_dag.py).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10,
+      "default": 0
+    },
+    "retry_delay_minutes": {
+      "description": "Attente entre deux tentatives, en minutes. Au plus 1440 (24 h, même borne que LIMITS dans scripts/render_dag.py).",
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 1440,
+      "default": 5
+    },
+    "timeout_minutes": {
+      "description": "Durée maximale d'une exécution (execution_timeout), en minutes. Au plus 1440 (24 h, même borne que LIMITS dans scripts/render_dag.py).",
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 1440,
+      "default": 60
+    },
+    "env": {
+      "description": "Variables d'environnement NON secrètes passées au conteneur.",
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "default": {}
+    }
+  }
+}

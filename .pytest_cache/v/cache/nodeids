@@ -1,8 +1,0 @@
-[
-  "tests/test_detect.py::test_detect_dbt_job",
-  "tests/test_detect.py::test_detect_notebook_job",
-  "tests/test_detect.py::test_detect_python_job",
-  "tests/test_detect.py::test_invalid_context",
-  "tests/test_detect.py::test_multiple_job_types",
-  "tests/test_detect.py::test_unknown_job_type"
-]
