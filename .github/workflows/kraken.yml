@@ -195,12 +195,28 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/kraken
           path: kraken
+
+      - name: Vérifier la clé de déploiement
+        env:
+          DEPLOY_KEY: ${{ secrets.KRAKEN_DEPLOY_KEY }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::KRAKEN_DEPLOY_KEY est vide ou inaccessible"
+            exit 1
+          fi
+          echo "Clé de déploiement bien transmise"
+
       - name: deployments repo (deploy key)
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/deployments
           ssh-key: ${{ secrets.KRAKEN_DEPLOY_KEY }}
           path: deployments
+
+      - name: Vérifier le remote deployments
+        working-directory: deployments
+        run: git remote -v
+        
       - name: Rendre le DAG et le pousser
         env:
           DAG_ID: ${{ github.event.repository.name }}
