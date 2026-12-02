@@ -14,10 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Toujours le même commit de kraken que ce workflow : scripts et workflow restent cohérents.
       - name: Checkout Kraken
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/kraken
+          ref: ${{ job.workflow_sha }}
           path: kraken
 
       - uses: actions/setup-python@v7
@@ -68,19 +70,36 @@ jobs:
           fi
 
       # PYTHON
+      # pytest-cov est fourni par la plateforme : un dépôt de job n'a pas à l'ajouter.
       - name: Installer les outils Python
         if: needs.detect.outputs.job_type == 'python'
-        run: pip install ruff pytest
+        run: pip install ruff pytest pytest-cov==6.2.1
 
       - name: Lint Python
         if: needs.detect.outputs.job_type == 'python'
         run: ruff check .
 
-      - name: Tests Python
+      - name: Tests unitaires du job
         if: needs.detect.outputs.job_type == 'python'
         run: |
           mkdir -p reports
-          pytest -q --junitxml=reports/junit.xml
+          pytest -q -m "not quality" --junitxml=reports/junit-unit.xml --cov=app
+
+      # Porte qualité (Lab 4) : les contrôles data marqués @pytest.mark.quality.
+      # Un dépôt sans contrôle qualité (pytest : code 5, aucun test collecté) n'est pas bloqué.
+      - name: Porte qualité (pytest -m quality)
+        if: needs.detect.outputs.job_type == 'python'
+        run: |
+          set +e
+          pytest -q -m quality --junitxml=reports/junit-quality.xml \
+            --cov=app --cov-append --cov-report=xml
+          rc=$?
+          set -e
+          if [ "$rc" -eq 5 ]; then
+            echo "Aucun contrôle marqué 'quality' : porte qualité non appliquée à ce dépôt"
+            exit 0
+          fi
+          exit "$rc"
 
       # DBT
       - name: Installer les outils dbt
@@ -117,12 +136,20 @@ jobs:
           papermill main.ipynb artifacts/main.executed.ipynb
 
       # ARTEFACTS
-      - name: Publier le rapport Python
+      # test-report : JUnit des tests unitaires ET de la porte qualité (sujet p.10).
+      - name: Publier les rapports de tests Python
         uses: actions/upload-artifact@v7
         if: always() && needs.detect.outputs.job_type == 'python'
         with:
-          name: python-test-report
-          path: reports/junit.xml
+          name: test-report
+          path: reports/
+
+      - name: Publier la couverture Python
+        uses: actions/upload-artifact@v7
+        if: always() && needs.detect.outputs.job_type == 'python'
+        with:
+          name: coverage-report
+          path: coverage.xml
 
       - name: Publier les artefacts dbt
         uses: actions/upload-artifact@v7
@@ -145,6 +172,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    # Le digest est transmis au job deploy, qui épingle l'image du DAG dessus.
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
 
     steps:
       - uses: actions/checkout@v7
@@ -153,6 +183,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/kraken
+          ref: ${{ job.workflow_sha }}
           path: kraken
 
       - name: Déterminer le Dockerfile
@@ -180,7 +211,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # id: build → steps.build.outputs.digest = digest de l'image poussée (sha256:…).
       - name: Construire et publier l'image
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -202,10 +235,13 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
+
+      # Le code qui manipule la clé de déploiement est celui du workflow appelé, pas la branche par défaut.
       - name: Kraken repo (render_dag.py)
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/kraken
+          ref: ${{ job.workflow_sha }}
           path: kraken
 
       - name: Vérifier la clé de déploiement
@@ -225,25 +261,34 @@ jobs:
           ssh-key: ${{ secrets.KRAKEN_DEPLOY_KEY }}
           path: deployments
 
-      - name: Vérifier le remote deployments
-        working-directory: deployments
-        run: git remote -v
-        
       - name: Rendre le DAG et le pousser
         env:
           DAG_ID: ${{ github.event.repository.name }}
-          IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+          DIGEST: ${{ needs.build-push.outputs.digest }}
         run: |
           set -euo pipefail
           if [ ! -f kraken.yml ]; then
             echo "Pas de kraken.yml : pas de déploiement"
             exit 0
           fi
+          # Seul le dernier commit de main est déployé : relancer un vieux run ne fait pas
+          # revenir en arrière. Le rollback passe par un git revert (sujet p.9).
+          LAST=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$LAST" != "$GITHUB_SHA" ]; then
+            echo "ERREUR : ${GITHUB_SHA} n'est pas le dernier commit de main (${LAST}). Suis le dernier run ; pour revenir en arrière : git revert."
+            exit 1
+          fi
+          if [ -z "$DIGEST" ]; then
+            echo "ERREUR : digest de l'image absent (build-push)"
+            exit 1
+          fi
+          # Tag SHA (lisible, sujet p.9) + digest (immuable) : Docker tire l'image par son digest.
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}@${DIGEST}"
           pip install -q pyyaml==6.0.3 jsonschema==4.26.0
           python3 kraken/scripts/render_dag.py \
             --manifest kraken.yml \
             --dag-id "$DAG_ID" \
-            --image "${IMAGE,,}" \
+            --image "$IMAGE" \
             --commit "$GITHUB_SHA" \
             --out-dir deployments/dags
           cd deployments
