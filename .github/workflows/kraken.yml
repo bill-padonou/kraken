@@ -94,6 +94,10 @@ jobs:
         if: needs.detect.outputs.job_type == 'notebook'
         run: pip install nbqa ruff papermill ipykernel
 
+      - name: Enregistrer le kernel Python
+        if: needs.detect.outputs.job_type == 'notebook'
+        run: python -m ipykernel install --user --name python3
+
       - name: Lint Notebook
         if: needs.detect.outputs.job_type == 'notebook'
         run: nbqa ruff main.ipynb
