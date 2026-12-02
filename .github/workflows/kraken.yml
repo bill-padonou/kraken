@@ -77,7 +77,7 @@ jobs:
 
       - name: Lint SQL
         if: needs.detect.outputs.job_type == 'dbt'
-        run: sqlfluff lint .
+        run: sqlfluff lint . --dialect duckdb
 
       - name: Construire et tester le projet dbt
         if: needs.detect.outputs.job_type == 'dbt'
