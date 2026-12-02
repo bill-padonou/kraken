@@ -75,10 +75,6 @@ jobs:
         if: needs.detect.outputs.job_type == 'dbt'
         run: pip install dbt-core dbt-duckdb sqlfluff
 
-      - name: Enregistrer le kernel Python
-        if: needs.detect.outputs.job_type == 'notebook'
-        run: python -m ipykernel install --user --name python3
-
       - name: Lint SQL
         if: needs.detect.outputs.job_type == 'dbt'
         run: sqlfluff lint .
