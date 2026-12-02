@@ -1,4 +1,9 @@
-"""Génère le DAG Airflow d'un job Kraken à partir de son kraken.yml."""
+"""Génère le DAG Airflow d'un job Kraken à partir de son kraken.yml.
+
+Deux modes :
+- normal : valide le manifeste puis écrit <out-dir>/<dag-id>.py ;
+- --check : valide le manifeste (schéma + règles ci-dessous) sans rien écrire.
+"""
 
 import argparse
 import json
@@ -11,10 +16,6 @@ import yaml
 
 # Le schéma vit dans le dépôt kraken : scripts/../schema/kraken.schema.json
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "schema" / "kraken.schema.json"
-# Valeurs factices pour --check : elles satisfont DAG_ID, IMAGE et COMMIT.
-CHECK_DAG_ID = "check"
-CHECK_COMMIT = "0000000"
-CHECK_IMAGE = f"ghcr.io/kraken/check:{CHECK_COMMIT}"
 
 TEMPLATE = """from datetime import datetime, timedelta
 
@@ -42,22 +43,37 @@ with DAG(
 PRESETS = {"@once", "@hourly", "@daily", "@weekly", "@monthly", "@yearly"}
 # Une valeur par champ : minute, heure, jour du mois, mois, jour de la semaine.
 CRON_BOUNDS = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)]
-CRON_TOKEN = re.compile(r"^(\*|[0-9]+(-[0-9]+)?)(/[0-9]+)?$")
+# Un élément de champ cron : *, n ou n-m, suivi éventuellement d'un pas /k (k >= 1).
+CRON_TOKEN = re.compile(r"(\*|[0-9]+(-[0-9]+)?)(/[1-9][0-9]*)?")
 DAG_ID = re.compile(r"^[A-Za-z0-9_.-]+$")
-IMAGE = re.compile(r"^[a-z0-9.-]+(/[a-z0-9._-]+)+:[A-Za-z0-9._-]+$")
+# Image épinglée par son tag SHA (sujet p.9) ET par son digest : un tag GHCR peut être
+# réécrit, un digest non. Docker tire l'image par le digest ; le tag reste lisible.
+IMAGE = re.compile(
+    r"^(?P<name>[a-z0-9.-]+(/[a-z0-9._-]+)+)"
+    r":(?P<tag>[A-Za-z0-9._-]+)"
+    r"@sha256:[0-9a-f]{64}$"
+)
 COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
 # Bornes raisonnables pour un job planifié : au plus 24 h de timeout, 10 retries.
+# Mêmes bornes que les "maximum" de schema/kraken.schema.json.
 LIMITS = {
     "retries": (0, 10),
     "retry_delay_minutes": (1, 1440),
     "timeout_minutes": (1, 1440),
 }
 
+# Valeurs factices pour --check : elles satisfont DAG_ID, IMAGE et COMMIT.
+CHECK_DAG_ID = "check"
+CHECK_COMMIT = "0000000"
+CHECK_IMAGE = f"ghcr.io/kraken/check:{CHECK_COMMIT}@sha256:{'0' * 64}"
+
 
 def _check_cron_field(token: str, low: int, high: int, value: str) -> None:
-    match = CRON_TOKEN.match(token)
-    if not match:
+    if not CRON_TOKEN.fullmatch(token):
         raise ValueError(f"schedule invalide : {value!r} (champ {token!r})")
+    bounds = re.match(r"([0-9]+)-([0-9]+)", token)
+    if bounds and int(bounds.group(1)) > int(bounds.group(2)):
+        raise ValueError(f"schedule invalide : {value!r} (plage inversée {token!r})")
     numbers = [int(n) for n in re.findall(r"[0-9]+", token)]
     if any(n < low or n > high for n in numbers):
         raise ValueError(f"schedule invalide : {value!r} (valeur hors de {low}-{high})")
@@ -97,31 +113,6 @@ def _check_env(value: object) -> dict:
     return value
 
 
-def render(manifest: dict | None, dag_id: str, image: str, commit: str) -> str:
-    if not isinstance(manifest, dict):
-        raise ValueError("kraken.yml est vide ou n'est pas un dictionnaire")
-    if "schedule" not in manifest:
-        raise ValueError("kraken.yml : 'schedule' est obligatoire")
-    if not DAG_ID.match(dag_id):
-        raise ValueError(f"dag_id invalide : {dag_id!r}")
-    if not IMAGE.match(image):
-        raise ValueError(f"image invalide : {image!r}")
-    if not COMMIT.match(commit):
-        raise ValueError(f"commit invalide : {commit!r}")
-    if image.rsplit(":", 1)[1] != commit:
-        raise ValueError(f"image {image!r} ne porte pas le tag du commit {commit!r}")
-    return TEMPLATE.format(
-        dag_id=repr(dag_id),
-        schedule=repr(_check_schedule(manifest["schedule"])),
-        retries=_check_int(manifest, "retries", 0),
-        retry_delay=_check_int(manifest, "retry_delay_minutes", 5),
-        timeout=_check_int(manifest, "timeout_minutes", 60),
-        env=repr(_check_env(manifest.get("env", {}))),
-        image=repr(image),
-        commit_tag=repr(f"commit:{commit}"),
-    )
-
-
 def validate_schema(manifest: object, schema_path: Path = SCHEMA_PATH) -> None:
     """Valide le manifeste contre schema/kraken.schema.json ; lève ValueError sinon."""
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
@@ -133,6 +124,32 @@ def validate_schema(manifest: object, schema_path: Path = SCHEMA_PATH) -> None:
             where = ".".join(str(p) for p in error.absolute_path) or "(racine)"
             lines.append(f"  - {where} : {error.message}")
         raise ValueError("kraken.yml ne respecte pas le schéma :\n" + "\n".join(lines))
+
+
+def render(manifest: dict | None, dag_id: str, image: str, commit: str) -> str:
+    if not isinstance(manifest, dict):
+        raise ValueError("kraken.yml est vide ou n'est pas un dictionnaire")
+    if "schedule" not in manifest:
+        raise ValueError("kraken.yml : 'schedule' est obligatoire")
+    if not DAG_ID.fullmatch(dag_id):
+        raise ValueError(f"dag_id invalide : {dag_id!r}")
+    image_match = IMAGE.fullmatch(image)
+    if not image_match:
+        raise ValueError(f"image invalide : {image!r} (attendu : nom:<sha>@sha256:<64 hex>)")
+    if not COMMIT.fullmatch(commit):
+        raise ValueError(f"commit invalide : {commit!r}")
+    if image_match.group("tag") != commit:
+        raise ValueError(f"image {image!r} ne porte pas le tag du commit {commit!r}")
+    return TEMPLATE.format(
+        dag_id=repr(dag_id),
+        schedule=repr(_check_schedule(manifest["schedule"])),
+        retries=_check_int(manifest, "retries", 0),
+        retry_delay=_check_int(manifest, "retry_delay_minutes", 5),
+        timeout=_check_int(manifest, "timeout_minutes", 60),
+        env=repr(_check_env(manifest.get("env", {}))),
+        image=repr(image),
+        commit_tag=repr(f"commit:{commit}"),
+    )
 
 
 def main() -> None:
