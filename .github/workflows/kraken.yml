@@ -251,14 +251,68 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # id: build → steps.build.outputs.digest = digest de l'image poussée (sha256:…).
-      - name: Construire et publier l'image
-        id: build
+      # 1. Construire l'image en local, sans la pousser : elle doit d'abord passer le scan.
+      - name: Construire l'image (sans push)
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ steps.dockerfile.outputs.file }}
-          push: ${{ github.ref == 'refs/heads/main' }}
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      # 2. Bonus : scan Trivy, gate bloquant (PR comme main).
+      #    - bloque : vulnérabilité CRITICAL qui a un correctif (--ignore-unfixed) ;
+      #    - rapporte sans bloquer : HIGH (l'image officielle python:3.12-slim en a,
+      #      on ne peut pas les corriger dans le job) → artefact trivy-report.
+      #    Image officielle aquasec/trivy épinglée par digest, plutôt qu'une action tierce.
+      - name: Scan Trivy (gate CRITICAL)
+        env:
+          TRIVY: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+          TARGET: ${{ env.IMAGE }}:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Hors du dépôt : le rapport ne doit pas entrer dans le contexte du build de l'étape 3.
+          REPORT="$RUNNER_TEMP/trivy-report"
+          mkdir -p "$REPORT" "$HOME/.cache/trivy"
+          trivy() {
+            docker run --rm \
+              -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$HOME/.cache/trivy:/root/.cache/trivy" \
+              -v "$REPORT:/report" \
+              "$TRIVY" image --quiet --scanners vuln "$@" "$TARGET"
+          }
+          # Rapport complet (HIGH + CRITICAL) pour l'artefact, ne bloque pas.
+          trivy --severity HIGH,CRITICAL --format table --output /report/trivy.txt
+          cat "$REPORT/trivy.txt"
+          # Gate : code de sortie 1 s'il reste une CRITICAL corrigeable.
+          if ! trivy --severity CRITICAL --ignore-unfixed --exit-code 1 --format table; then
+            echo "::error::Trivy : vulnérabilité CRITICAL corrigeable dans l'image. Mets à jour la dépendance indiquée (colonne Fixed Version)."
+            exit 1
+          fi
+          echo "Trivy : aucune vulnérabilité CRITICAL corrigeable"
+
+      - name: Publier le rapport Trivy
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy-report
+          path: ${{ runner.temp }}/trivy-report/
+
+      # 3. Seulement sur main et seulement si le scan est passé : on pousse sur GHCR.
+      #    Même contexte et mêmes instructions : les couches viennent du cache du build 1.
+      #    id: build → steps.build.outputs.digest = digest de l'image poussée (sha256:…).
+      - name: Publier l'image sur GHCR
+        id: build
+        if: github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ steps.dockerfile.outputs.file }}
+          push: true
           tags: ${{ env.IMAGE }}:${{ github.sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
