@@ -1,31 +1,39 @@
-FROM python:3.12-slim
+# Kraken — image standalone pour un job de type notebook.
+# Le contexte de build est le dépôt du job (qui n'a pas de Dockerfile) :
+#   docker build -f images/notebook/Dockerfile.standalone -t mon-job <chemin_du_depot_job>
+# Exécution : papermill main.ipynb output/main.out.ipynb
+# (le notebook exécuté, dans /app/output, est la preuve gardée en artefact)
 
-# Création de l'utilisateur non-root
-RUN useradd --create-home --uid 1000 app
-
-# Répertoires de travail et de sortie
-WORKDIR /app
-RUN mkdir -p /output \
-    && chown -R app:app /app /output
-
-# Installation de Papermill et du kernel Python
-RUN pip install --no-cache-dir \
-    papermill==2.6.0 \
-    ipykernel==6.29.5 \
-    && python -m ipykernel install \
-        --prefix=/usr/local \
-        --name python3 \
-        --display-name "Python 3"
-
-# Copie du projet notebook
-COPY --chown=app:app . .
-
-# Installation des dépendances éventuelles du projet
-RUN if [ -f requirements.txt ]; then \
-        pip install --no-cache-dir -r requirements.txt; \
+# --- Étape 1 : papermill + noyau Python (+ requirements.txt optionnel) ---
+FROM python:3.12-slim AS deps
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+RUN pip install --no-cache-dir "papermill==2.6.0" "ipykernel==6.29.5"
+# main.ipynb existe toujours : le COPY ne plante pas si requirements.txt est absent
+COPY main.ipynb requirements*.txt /tmp/req/
+RUN if [ -f /tmp/req/requirements.txt ]; then \
+      pip install --no-cache-dir -r /tmp/req/requirements.txt; \
     fi
 
-# Exécution avec un utilisateur non-root
-USER app
+# --- Étape 2 : ne garder que ce qui est utile à l'exécution ---
+FROM python:3.12-slim AS src
+WORKDIR /src
+COPY . .
+RUN rm -rf .git .github .gitignore .dockerignore .venv .pytest_cache .ruff_cache \
+    .ipynb_checkpoints tests docs out output \
+    Dockerfile Makefile README.md pyproject.toml kraken.yml \
+    requirements.txt requirements-dev.txt \
+ && find . -name "__pycache__" -type d -prune -exec rm -rf {} +
 
-CMD ["papermill", "-k", "python3", "/app/main.ipynb", "/output/main.executed.ipynb"]
+# --- Étape 3 : image finale propre, utilisateur non-root ---
+FROM python:3.12-slim
+RUN useradd --create-home --uid 1000 app
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+COPY --from=deps /opt/venv /opt/venv
+WORKDIR /app
+COPY --from=src --chown=app:app /src/ /app/
+RUN mkdir -p /app/output && chown app:app /app /app/output
+USER app
+CMD ["papermill", "main.ipynb", "output/main.out.ipynb"]

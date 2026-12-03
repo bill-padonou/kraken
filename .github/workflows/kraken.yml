@@ -79,11 +79,21 @@ jobs:
         if: needs.detect.outputs.job_type == 'python'
         run: ruff check .
 
+      # Un dépôt python sans aucun test (pytest : code 5) n'est pas un échec de tests :
+      # le sujet ne l'interdit pas. On le signale par un avertissement visible dans le run.
       - name: Tests unitaires du job
         if: needs.detect.outputs.job_type == 'python'
         run: |
           mkdir -p reports
+          set +e
           pytest -q -m "not quality" --junitxml=reports/junit-unit.xml --cov=app
+          rc=$?
+          set -e
+          if [ "$rc" -eq 5 ]; then
+            echo "::warning::Aucun test unitaire trouvé dans ce dépôt python"
+            exit 0
+          fi
+          exit "$rc"
 
       # Porte qualité (Lab 4) : les contrôles data marqués @pytest.mark.quality.
       # Un dépôt sans contrôle qualité (pytest : code 5, aucun test collecté) n'est pas bloqué.
@@ -102,24 +112,39 @@ jobs:
           exit "$rc"
 
       # DBT
+      # Mêmes versions que images/dbt/Dockerfile.* : la CI teste ce que l'image exécutera.
+      # Les dépendances du job (requirements*.txt) ont déjà été installées plus haut.
       - name: Installer les outils dbt
         if: needs.detect.outputs.job_type == 'dbt'
-        run: pip install dbt-core dbt-duckdb sqlfluff
+        run: pip install "dbt-core==1.12.7" "dbt-duckdb==1.11.1" "sqlfluff==4.5.0"
 
+      # On lint les dossiers SQL du projet dbt, pas target/, dbt_packages/ ou logs/.
+      # Dialecte imposé par la plateforme (adapter DuckDB, sujet p.5).
       - name: Lint SQL
         if: needs.detect.outputs.job_type == 'dbt'
-        run: sqlfluff lint . --dialect duckdb
+        run: |
+          dirs=""
+          for d in models macros tests snapshots analyses; do
+            if [ -d "$d" ]; then dirs="$dirs $d"; fi
+          done
+          if [ -z "$dirs" ]; then
+            echo "Aucun dossier SQL à linter"
+            exit 0
+          fi
+          sqlfluff lint $dirs --dialect duckdb
 
       - name: Construire et tester le projet dbt
         if: needs.detect.outputs.job_type == 'dbt'
         env:
           DBT_PROFILES_DIR: ${{ github.workspace }}
+          DBT_SEND_ANONYMOUS_USAGE_STATS: "False"
         run: dbt build
 
       # NOTEBOOK
       - name: Installer les outils Notebook
         if: needs.detect.outputs.job_type == 'notebook'
-        run: pip install nbqa ruff papermill ipykernel
+        # papermill et ipykernel : mêmes versions que images/notebook/Dockerfile.*
+        run: pip install nbqa ruff "papermill==2.6.0" "ipykernel==6.29.5"
 
       - name: Enregistrer le kernel Python
         if: needs.detect.outputs.job_type == 'notebook'
@@ -186,18 +211,33 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: kraken
 
+      # Sujet p.7 : Dockerfile du dépôt (FROM ghcr.io/<groupe>/kraken-<type>) s'il existe,
+      # sinon images/<type>/Dockerfile.standalone avec le dépôt comme contexte.
       - name: Déterminer le Dockerfile
         id: dockerfile
         env:
           JOB_TYPE: ${{ needs.detect.outputs.job_type }}
+          OWNER: ${{ github.repository_owner }}
         run: |
+          set -euo pipefail
           if [ -f Dockerfile ]; then
+            # Première instruction (hors commentaires et lignes vides) : FROM de la base du bon type.
+            FIRST=$(grep -vE '^[[:space:]]*(#|$)' Dockerfile | head -n 1)
+            BASE="ghcr.io/${OWNER,,}/kraken-${JOB_TYPE}"
+            if ! echo "$FIRST" | grep -qiE "^FROM[[:space:]]+${BASE//./\\.}(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?[[:space:]]*$"; then
+              echo "::error::Le Dockerfile du dépôt doit commencer par 'FROM ${BASE}' (type détecté : ${JOB_TYPE}). Trouvé : ${FIRST}"
+              exit 1
+            fi
             echo "file=Dockerfile" >> "$GITHUB_OUTPUT"
-            echo "Dockerfile du dépôt utilisé"
+            echo "Dockerfile du dépôt utilisé (${FIRST})"
           else
-            echo "file=kraken/images/${JOB_TYPE}/Dockerfile.standalone" >> "$GITHUB_OUTPUT"
-            echo "Dockerfile standalone Kraken utilisé"
+            # Copié hors du contexte de build : le dossier kraken/ ne doit pas finir dans l'image.
+            cp "kraken/images/${JOB_TYPE}/Dockerfile.standalone" "$RUNNER_TEMP/Dockerfile.standalone"
+            echo "file=$RUNNER_TEMP/Dockerfile.standalone" >> "$GITHUB_OUTPUT"
+            echo "Dockerfile standalone Kraken utilisé (images/${JOB_TYPE})"
           fi
+          # Le contexte de build est la racine du dépôt de job : on en retire le clone de kraken.
+          rm -rf kraken
 
       - name: Définir le nom de l'image
         run: |

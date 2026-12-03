@@ -43,6 +43,13 @@ with DAG(
 PRESETS = {"@once", "@hourly", "@daily", "@weekly", "@monthly", "@yearly"}
 # Une valeur par champ : minute, heure, jour du mois, mois, jour de la semaine.
 CRON_BOUNDS = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)]
+# Noms acceptés par cron (insensibles à la casse) : mois (champ 4) et jours (champ 5).
+CRON_NAMES = {
+    3: {m: i for i, m in enumerate(
+        ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"],
+        start=1)},
+    4: {d: i for i, d in enumerate(["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"])},
+}
 # Un élément de champ cron : *, n ou n-m, suivi éventuellement d'un pas /k (k >= 1).
 CRON_TOKEN = re.compile(r"(\*|[0-9]+(-[0-9]+)?)(/[1-9][0-9]*)?")
 DAG_ID = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -84,15 +91,29 @@ def _check_schedule(value: object) -> str:
         raise ValueError("schedule doit être une chaîne (cron ou preset @daily)")
     if value in PRESETS:
         return value
-    if not re.fullmatch(r"[0-9*/,\- ]+", value) or "  " in value:
+    if not re.fullmatch(r"[0-9A-Za-z*/,\- ]+", value) or "  " in value:
         raise ValueError(f"schedule invalide : {value!r} (espaces simples uniquement)")
     fields = value.split(" ")
     if len(fields) != 5:
         raise ValueError(f"schedule invalide : {value!r} (attendu : cron à 5 champs)")
-    for field_value, (low, high) in zip(fields, CRON_BOUNDS):
+    for index, (field_value, (low, high)) in enumerate(zip(fields, CRON_BOUNDS)):
+        field_value = _replace_cron_names(field_value, index, value)
         for token in field_value.split(","):
             _check_cron_field(token, low, high, value)
     return value
+
+
+def _replace_cron_names(field_value: str, index: int, value: str) -> str:
+    """Remplace MON, JAN… par leur numéro ; un nom ailleurs (ou inconnu) est refusé."""
+    names = CRON_NAMES.get(index, {})
+
+    def to_number(match: re.Match) -> str:
+        name = match.group(0).upper()
+        if name not in names:
+            raise ValueError(f"schedule invalide : {value!r} (nom {match.group(0)!r} inconnu ici)")
+        return str(names[name])
+
+    return re.sub(r"[A-Za-z]+", to_number, field_value)
 
 
 def _check_int(manifest: dict, key: str, default: int) -> int:

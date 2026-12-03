@@ -1,0 +1,48 @@
+# CI du dépôt kraken lui-même (à ne pas confondre avec kraken.yml, le workflow
+# réutilisable appelé par les dépôts de jobs). Ces checks sont exigés par le ruleset
+# de main : une PR qui casse detect, render_dag, le schéma ou une image de base
+# ne peut pas être fusionnée.
+name: kraken-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pytest==8.4.2 ruff==0.14.3 pyyaml==6.0.3 jsonschema==4.26.0
+      - name: Lint (ruff)
+        run: ruff check scripts tests
+      - name: Le schéma est lui-même un JSON Schema valide
+        run: |
+          python -c "import json, jsonschema; jsonschema.Draft202012Validator.check_schema(json.load(open('schema/kraken.schema.json'))); print('schéma valide')"
+      - name: Tests (detect, render_dag, schéma)
+        run: |
+          mkdir -p reports
+          pytest -q --junitxml=reports/junit-kraken.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: kraken-test-report
+          path: reports/
+
+  # Sujet p.6 : une image de base doit se construire seule, sans contexte.
+  base-images:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        type: [python, dbt, notebook]
+    steps:
+      - uses: actions/checkout@v7
+      - name: docker build - < images/${{ matrix.type }}/Dockerfile.base
+        run: docker build -t "kraken-${{ matrix.type }}" - < "images/${{ matrix.type }}/Dockerfile.base"

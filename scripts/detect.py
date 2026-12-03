@@ -1,27 +1,32 @@
+"""Détecte le type d'un dépôt de job Kraken : dbt, notebook ou python (sujet p.5).
+
+Usage : python scripts/detect.py <chemin_du_depot>
+
+- Exactement une règle correspond : affiche le type, code de sortie 0.
+- Aucune ou plusieurs : message explicite qui liste les types détectés, code de sortie 1.
+"""
 
 import argparse
 import sys
 from pathlib import Path
 
+# Une règle par type : les fichiers qui doivent TOUS exister à la racine du dépôt.
+# Ordre alphabétique : le message d'erreur liste les types dans cet ordre.
 JOB_TYPES = {
-    "python": [
-        "requirements.txt",
-        "app/main.py",
-    ],
-    "dbt": [
-        "dbt_project.yml",
-    ],
-    "notebook": [
-        "main.ipynb",
-    ],
+    "dbt": ["dbt_project.yml"],
+    "notebook": ["main.ipynb"],
+    "python": ["requirements.txt", "app/main.py"],
 }
+
+NO_TYPE = (
+    "kraken: aucun type détecté — il faut à la racine dbt_project.yml (dbt), "
+    "main.ipynb (notebook) ou requirements.txt + app/main.py (python)."
+)
 
 
 def detect_job_type(context: Path) -> str:
     if not context.is_dir():
-        raise ValueError(
-            f"Le contexte n'est pas un répertoire valide : {context}"
-        )
+        raise ValueError(f"kraken: le contexte n'est pas un répertoire valide : {context}")
 
     detected = [
         job_type
@@ -30,36 +35,28 @@ def detect_job_type(context: Path) -> str:
     ]
 
     if len(detected) == 0:
-        raise ValueError("Aucun type de job reconnu.")
+        raise ValueError(NO_TYPE)
 
     if len(detected) > 1:
+        # Format du sujet p.5 :
+        # kraken: 2 types détectés (dbt, python) — un dépôt doit correspondre à exactement un type.
         raise ValueError(
-            f"Plusieurs types de jobs détectés : {detected}"
+            f"kraken: {len(detected)} types détectés ({', '.join(detected)}) — "
+            "un dépôt doit correspondre à exactement un type."
         )
 
     return detected[0]
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Détecte le type d'un dépôt Kraken."
-    )
-    parser.add_argument(
-        "context",
-        type=Path,
-        help="Chemin vers la racine du dépôt à analyser.",
-    )
-
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Détecte le type d'un dépôt Kraken.")
+    parser.add_argument("context", type=Path, help="Chemin vers la racine du dépôt à analyser.")
     args = parser.parse_args()
-    context = args.context.resolve()
-
-    if not context.is_dir():
-        parser.error(f"Le contexte n'est pas un répertoire : {context}")
 
     try:
-        print(detect_job_type(context))
+        print(detect_job_type(args.context.resolve()))
     except ValueError as error:
-        print(f"ERROR: {error}", file=sys.stderr)
+        print(error, file=sys.stderr)
         sys.exit(1)
 
 
