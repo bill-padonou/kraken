@@ -330,8 +330,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Sans manifeste, pas de déploiement (sujet p.7) : on s'arrête avant d'avoir
+      # besoin de la clé, pour qu'un dépôt sans kraken.yml ni secret reste vert.
+      - name: Manifeste présent ?
+        id: manifest
+        run: |
+          if [ -f kraken.yml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Pas de kraken.yml : pas de déploiement"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # Le code qui manipule la clé de déploiement est celui du workflow appelé, pas la branche par défaut.
       - name: Kraken repo (render_dag.py)
+        if: steps.manifest.outputs.present == 'true'
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/kraken
@@ -339,6 +352,7 @@ jobs:
           path: kraken
 
       - name: Vérifier la clé de déploiement
+        if: steps.manifest.outputs.present == 'true'
         env:
           DEPLOY_KEY: ${{ secrets.KRAKEN_DEPLOY_KEY }}
         run: |
@@ -349,6 +363,7 @@ jobs:
           echo "Clé de déploiement bien transmise"
 
       - name: deployments repo (deploy key)
+        if: steps.manifest.outputs.present == 'true'
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/deployments
@@ -356,15 +371,12 @@ jobs:
           path: deployments
 
       - name: Rendre le DAG et le pousser
+        if: steps.manifest.outputs.present == 'true'
         env:
           DAG_ID: ${{ github.event.repository.name }}
           DIGEST: ${{ needs.build-push.outputs.digest }}
         run: |
           set -euo pipefail
-          if [ ! -f kraken.yml ]; then
-            echo "Pas de kraken.yml : pas de déploiement"
-            exit 0
-          fi
           # Seul le dernier commit de main est déployé : relancer un vieux run ne fait pas
           # revenir en arrière. Le rollback passe par un git revert (sujet p.9).
           LAST=$(git ls-remote origin refs/heads/main | cut -f1)
