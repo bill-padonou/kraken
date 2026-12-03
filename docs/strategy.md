@@ -116,7 +116,8 @@ partie en cas de problème.
 2. PR vers `main`. La CI tourne : sur `kraken`, `tests` et `base-images (python|dbt|notebook)` ;
    sur un dépôt de job, `kraken / detect`, `kraken / lint-test`, `kraken / build-push`.
 3. **Review obligatoire par un autre membre** (1 approbation ; l'auteur ne peut pas
-   approuver sa propre PR ; une approbation est annulée si un nouveau commit est poussé).
+   approuver sa propre PR ; sur `kraken`, une approbation est annulée si un nouveau
+   commit est poussé).
 4. Merge uniquement si **CI verte et review faite** : c'est imposé par les rulesets,
    personne n'a de bypass, administrateurs compris.
 5. Le merge déclenche le run de `main` : publication de l'image et déploiement.
