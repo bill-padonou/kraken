@@ -1,0 +1,45 @@
+# Airflow local de Kraken (sujet p.9) : git-sync du dépôt deployments, DockerOperator.
+#
+#   cd airflow && docker compose up -d --build      → http://localhost:8080
+#
+# Variables optionnelles (fichier airflow/.env ou environnement) :
+#   AIRFLOW_PORT  port publié sur le poste (défaut 8080)
+#   DOCKER_GID    GID du socket Docker de l'hôte : `stat -c %g /var/run/docker.sock` (défaut 986)
+services:
+  # Clone deployments/main toutes les 30 s dans le volume partagé : c'est le mode « pull »
+  # du GitOps, la CI ne se connecte jamais à Airflow.
+  git-sync:
+    image: registry.k8s.io/git-sync/git-sync:v4.5.0
+    environment:
+      GITSYNC_REPO: https://github.com/efrei-m2-kraken-bill-carel-hatim/deployments
+      GITSYNC_REF: main
+      GITSYNC_PERIOD: 30s
+      GITSYNC_ROOT: /git
+      GITSYNC_LINK: current
+    volumes:
+      - dags:/git
+
+  airflow:
+    # Image officielle + apache-airflow-providers-docker (voir airflow/Dockerfile).
+    build: .
+    command: standalone
+    ports:
+      - "${AIRFLOW_PORT:-8080}:8080"
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+      AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: "30"
+      # Les DAGs sont ceux de deployments, tels que synchronisés par git-sync.
+      AIRFLOW__CORE__DAGS_FOLDER: /git/current/dags
+    volumes:
+      - dags:/git:ro
+      # Le DockerOperator lance les conteneurs des jobs sur le Docker de l'hôte.
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      - git-sync
+    # Linux / WSL : donne à l'utilisateur airflow l'accès au socket Docker.
+    group_add:
+      - "${DOCKER_GID:-986}"
+
+volumes:
+  dags:

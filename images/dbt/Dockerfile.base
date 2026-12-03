@@ -1,28 +1,41 @@
+# Kraken — image de BASE pour un job de type dbt (adapter DuckDB).
+# Se construit seule, sans contexte :
+#   docker build -t kraken-dbt - < images/dbt/Dockerfile.base
+# Un dépôt de job peut alors se contenter de :
+#   FROM ghcr.io/efrei-m2-kraken-bill-carel-hatim/kraken-dbt
+# Les instructions ONBUILD s'exécutent pendant le build du JOB, pas de la base.
 
 FROM python:3.12-slim
 
-# Création de l'utilisateur non-root
-RUN useradd --create-home --uid 1000 app
+# Utilisateur non-root, venv qui lui appartient ; dbt installé dès la base
+RUN useradd --create-home --uid 1000 app \
+ && python -m venv /opt/venv \
+ && /opt/venv/bin/pip install --no-cache-dir "dbt-core==1.12.7" "dbt-duckdb==1.11.1" \
+ && mkdir /app \
+ && chown -R app:app /opt/venv /app
 
-# Répertoires de travail et de sortie
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    DBT_PROFILES_DIR=/app \
+    DBT_SEND_ANONYMOUS_USAGE_STATS=False
+
 WORKDIR /app
-RUN mkdir -p /output \
-    && chown -R app:app /app /output
-
-# Installation de dbt et de son adaptateur DuckDB
-RUN pip install --no-cache-dir \
-    dbt-core==1.12.7 \
-    dbt-duckdb==1.11.1
-
-# Instructions exécutées lors de la construction
-# de l'image du développeur
-ONBUILD COPY --chown=app:app . .
-
-# Configuration du profil dbt
-ENV DBT_PROFILES_DIR=/app
-
-# Utilisateur par défaut
 USER app
 
-# Point d'entrée par défaut
+# --- Déclenché au build du job ---
+# 1. requirements.txt optionnel (dbt_project.yml existe toujours : le COPY ne plante pas)
+ONBUILD COPY --chown=app:app dbt_project.yml requirements*.txt /tmp/req/
+ONBUILD RUN if [ -f /tmp/req/requirements.txt ]; then \
+              pip install --no-cache-dir -r /tmp/req/requirements.txt; \
+            fi \
+         && rm -rf /tmp/req
+# 2. Projet dbt, puis retrait de ce qui est inutile à l'exécution
+ONBUILD COPY --chown=app:app . /app/
+ONBUILD RUN rm -rf .git .github .gitignore .dockerignore .venv .pytest_cache .ruff_cache \
+              tests docs out output target logs dbt_packages \
+              Dockerfile Makefile README.md pyproject.toml kraken.yml .sqlfluff \
+              requirements.txt requirements-dev.txt \
+         && find . -name "*.duckdb*" -delete
+
 CMD ["dbt", "build"]

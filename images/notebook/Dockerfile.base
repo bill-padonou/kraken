@@ -1,33 +1,40 @@
+# Kraken — image de BASE pour un job de type notebook.
+# Se construit seule, sans contexte :
+#   docker build -t kraken-notebook - < images/notebook/Dockerfile.base
+# Un dépôt de job peut alors se contenter de :
+#   FROM ghcr.io/efrei-m2-kraken-bill-carel-hatim/kraken-notebook
+# Les instructions ONBUILD s'exécutent pendant le build du JOB, pas de la base.
+
 FROM python:3.12-slim
 
-# Création de l'utilisateur non-root
-RUN useradd --create-home --uid 1000 app
+# Utilisateur non-root, venv qui lui appartient ; papermill installé dès la base
+RUN useradd --create-home --uid 1000 app \
+ && python -m venv /opt/venv \
+ && /opt/venv/bin/pip install --no-cache-dir "papermill==2.6.0" "ipykernel==6.29.5" \
+ && mkdir -p /app/output \
+ && chown -R app:app /opt/venv /app
 
-# Répertoires de travail et de sortie
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
 WORKDIR /app
-RUN mkdir -p /output \
-    && chown -R app:app /app /output
-
-# Installation de Papermill et du kernel Python
-RUN pip install --no-cache-dir \
-    papermill==2.6.0 \
-    ipykernel==6.29.5 \
-    && python -m ipykernel install \
-        --prefix=/usr/local \
-        --name python3 \
-        --display-name "Python 3"
-
-# Instructions exécutées lors de la construction
-# de l'image du développeur
-ONBUILD COPY --chown=app:app . .
-ONBUILD USER root
-ONBUILD RUN if [ -f requirements.txt ]; then \
-    pip install --no-cache-dir -r requirements.txt; \
-    fi
-ONBUILD USER app
-
-# Utilisateur par défaut
 USER app
 
-# Point d'entrée par défaut
-CMD ["papermill", "-k", "python3", "/app/main.ipynb", "/output/main.executed.ipynb"]
+# --- Déclenché au build du job ---
+# 1. requirements.txt optionnel (main.ipynb existe toujours : le COPY ne plante pas)
+ONBUILD COPY --chown=app:app main.ipynb requirements*.txt /tmp/req/
+ONBUILD RUN if [ -f /tmp/req/requirements.txt ]; then \
+              pip install --no-cache-dir -r /tmp/req/requirements.txt; \
+            fi \
+         && rm -rf /tmp/req
+# 2. Notebook du job, puis retrait de ce qui est inutile à l'exécution
+ONBUILD COPY --chown=app:app . /app/
+ONBUILD RUN rm -rf .git .github .gitignore .dockerignore .venv .pytest_cache .ruff_cache \
+              .ipynb_checkpoints tests docs out \
+              Dockerfile Makefile README.md pyproject.toml kraken.yml \
+              requirements.txt requirements-dev.txt \
+         && find . -name "__pycache__" -type d -prune -exec rm -rf {} + \
+         && mkdir -p /app/output
+
+CMD ["papermill", "main.ipynb", "output/main.out.ipynb"]

@@ -8,9 +8,9 @@
   "additionalProperties": false,
   "properties": {
     "schedule": {
-      "description": "Cron à 5 champs (minute heure jour mois jour-semaine) ou preset Airflow.",
+      "description": "Cron à 5 champs (minute heure jour mois jour-semaine, noms JAN-DEC et SUN-SAT acceptés) ou preset Airflow. Les bornes de chaque champ sont vérifiées par scripts/render_dag.py.",
       "type": "string",
-      "pattern": "^(@(once|hourly|daily|weekly|monthly|yearly)|[0-9*/,-]+( [0-9*/,-]+){4})$"
+      "pattern": "^(@(once|hourly|daily|weekly|monthly|yearly)|[0-9A-Za-z*/,-]+( [0-9A-Za-z*/,-]+){4})$"
     },
     "retries": {
       "description": "Nombre de nouvelles tentatives après un échec. Au plus 10 (même borne que LIMITS dans scripts/render_dag.py).",

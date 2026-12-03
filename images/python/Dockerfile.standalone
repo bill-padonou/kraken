@@ -1,21 +1,34 @@
+# Kraken — image standalone pour un job de type python.
+# Le contexte de build est le dépôt du job (qui n'a pas de Dockerfile) :
+#   docker build -f images/python/Dockerfile.standalone -t mon-job <chemin_du_depot_job>
+# Exécution : python -m app.main
+
+# --- Étape 1 : installer les dépendances dans un venv isolé ---
+FROM python:3.12-slim AS deps
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
+# --- Étape 2 : ne garder que le code utile à l'exécution ---
+FROM python:3.12-slim AS src
+WORKDIR /src
+COPY . .
+RUN rm -rf .git .github .gitignore .dockerignore .venv .pytest_cache .ruff_cache \
+    tests docs out output \
+    Dockerfile Makefile README.md pyproject.toml kraken.yml \
+    requirements.txt requirements-dev.txt \
+ && find . -name "__pycache__" -type d -prune -exec rm -rf {} +
+
+# --- Étape 3 : image finale propre, utilisateur non-root ---
 FROM python:3.12-slim
-
-# Utilisateur non-root
 RUN useradd --create-home --uid 1000 app
-
-# Répertoires de travail et de sortie
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+COPY --from=deps /opt/venv /opt/venv
 WORKDIR /app
-RUN mkdir -p /output \
-    && chown -R app:app /app /output
-
-# Installation des dépendances
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Copie du code source
-COPY --chown=app:app . .
-
-# Exécution avec un utilisateur non-root
+COPY --from=src --chown=app:app /src/ /app/
+RUN chown app:app /app
 USER app
-
 CMD ["python", "-m", "app.main"]
