@@ -16,6 +16,10 @@ services:
       GITSYNC_PERIOD: 30s
       GITSYNC_ROOT: /git
       GITSYNC_LINK: current
+      # -1 : réessayer indéfiniment. Par défaut, git-sync s'arrête dès qu'un
+      # fetch échoue (coupure réseau, veille du poste) et Airflow garde des DAGs périmés.
+      GITSYNC_MAX_FAILURES: "-1"
+    restart: unless-stopped
     volumes:
       - dags:/git
 
