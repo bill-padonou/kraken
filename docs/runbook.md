@@ -34,10 +34,10 @@ La source de vérité est le dépôt du **job**, pas `deployments`.
 ```bash
 git switch main && git pull
 git log --oneline -5                       # repérer le commit fautif
-git switch -c revert-<sujet>
+git switch -c revert-<changement>
 git revert --no-edit <sha>                 # pour un merge commit : git revert -m 1 <sha>
-git push -u origin revert-<sujet>
-gh pr create --base main --title "Revert <sujet>"
+git push -u origin revert-<changement>
+gh pr create --base main --title "Revert <changement>"
 ```
 
 Après review et merge, la CI reconstruit l'image sous un **nouveau** SHA et redéploie
@@ -66,8 +66,7 @@ le DAG : schedule, retries, timeout et code redeviennent ceux d'avant.
 6. Créer le ruleset de `main` : PR, 1 approbation, checks `kraken / detect`,
    `kraken / lint-test`, `kraken / build-push`, pas de bypass, *Block force pushes*,
    *Restrict deletions*. Ne pas exiger `kraken / deploy`, qui ne tourne pas sur une PR.
-7. Ajouter `peauc` en lecture (*Settings → Collaborators*).
-8. Rendre le package GHCR du job public (*Package settings → Change visibility*),
+7. Rendre le package GHCR du job public (*Package settings → Change visibility*),
    sinon Airflow ne peut pas tirer l'image.
 
 ## Modifier la plateforme

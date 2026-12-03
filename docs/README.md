@@ -5,15 +5,15 @@
 
 | Document | Contenu |
 |---|---|
-| [strategy.md](strategy.md) | choix de l'outil de CI et de l'orchestrateur, comparés à des alternatives sur des critères explicites ; modèle de collaboration |
-| [architecture.md](architecture.md) | schéma d'architecture, rôle de chaque dépôt, images, traçabilité |
-| [pipeline.md](pipeline.md) | déclencheurs, étapes du pipeline, gates bloquants, **liens vers les preuves d'exécution** |
+| [strategy.md](strategy.md) | choix de l'outil de CI et de l'orchestrateur, comparés à des alternatives sur des critères explicites ; **durcissement** (manifeste validé dès la PR, JSON Schema et bornes, images) ; modèle de collaboration |
+| [architecture.md](architecture.md) | schémas d'architecture, pipeline job par job, du manifeste au DAG, images, Airflow local, sécurité, traçabilité |
+| [pipeline.md](pipeline.md) | déclencheurs, étapes du pipeline, gates bloquants, exemples d'exécutions |
 | [manifest.md](manifest.md) | paramètres du manifeste `kraken.yml` et leur validation |
 | [runbook.md](runbook.md) | lancer Airflow, déployer, rollback, ajouter un job, modifier la plateforme, incidents |
 
-## Bonus réalisés
+## Sécurité et qualité
 
-| Bonus (sujet p.12) | Où |
+| Fonctionnalité | Où |
 |---|---|
-| Scan d'image Trivy comme gate bloquant | `build-push` de [`kraken.yml`](../.github/workflows/kraken.yml), voir [pipeline.md](pipeline.md#3-build-push) |
-| Contrôles de qualité des données (pandera) | `kraken-bootstrap` : `app/quality.py`, appliqué dans le job et dans la porte qualité de la CI |
+| Scan d'image Trivy, bloquant sur les vulnérabilités critiques corrigeables | `build-push` de [`kraken.yml`](../.github/workflows/kraken.yml), voir [pipeline.md](pipeline.md#3-build-push) |
+| Contrôles de qualité des données (pandera) | `kraken-bootstrap` : `app/quality.py`, appliqué dans le job et dans sa CI |
