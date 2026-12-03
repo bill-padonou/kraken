@@ -5,7 +5,7 @@ appelé par chaque dépôt de job.
 
 ## Déclencheurs
 
-Le `ci.yml` d'un dépôt de job (sujet p.3) :
+Le `ci.yml` d'un dépôt de job :
 
 ```yaml
 name: ci
@@ -53,7 +53,7 @@ pas de déploiement.
 
 ### 2. `lint-test`
 
-| Type | Lint | Tests | Artefact (preuve) |
+| Type | Lint | Tests | Artefact |
 |---|---|---|---|
 | python | `ruff check .` | `pytest -m "not quality"` puis **porte qualité** `pytest -m quality`, avec couverture | `test-report` (JUnit unitaires + qualité), `coverage-report` |
 | dbt | `sqlfluff lint models macros tests… --dialect duckdb` | `dbt build` (run + test) | `dbt-artifacts` (`run_results.json`, `manifest.json`…) |
@@ -74,7 +74,7 @@ pas de déploiement.
    Le clone de `kraken` est retiré du contexte avant le build.
 2. **Build local** de `ghcr.io/<org>/<job>:<sha>`, avec les labels OCI
    `org.opencontainers.image.revision` et `org.opencontainers.image.source`.
-3. **Scan Trivy (bonus, gate bloquant)** : une vulnérabilité **CRITICAL corrigeable**
+3. **Scan Trivy (gate bloquant)** : une vulnérabilité **CRITICAL corrigeable**
    bloque le pipeline. Les HIGH sont rapportées sans bloquer (l'image officielle
    `python:3.12-slim` en contient, qu'un job ne peut pas corriger). Artefact `trivy-report`.
 4. **Push sur GHCR**, sur `main` uniquement. Le digest de l'image est transmis à `deploy`.
@@ -95,7 +95,7 @@ pas de déploiement.
 Les rulesets de chaque dépôt de job exigent `kraken / detect`, `kraken / lint-test` et
 `kraken / build-push`, plus une review. Une PR ne peut donc pas être fusionnée si :
 
-| Défaut | Bloqué par | Démontré par |
+| Défaut | Bloqué par | Exemple |
 |---|---|---|
 | deux types de job | `detect` | [`kraken-sample-two-types`](https://github.com/efrei-m2-kraken-bill-carel-hatim/kraken-sample-two-types/actions/runs/47007235428) |
 | manifeste invalide | `detect` (schéma + `render_dag --check`) | [`kraken-sample-python-broken-manifest`](https://github.com/efrei-m2-kraken-bill-carel-hatim/kraken-sample-python-broken-manifest/actions/runs/47007250235) |
@@ -105,9 +105,9 @@ Les rulesets de chaque dépôt de job exigent `kraken / detect`, `kraken / lint-
 | Dockerfile qui ne part pas de la base Kraken | `build-push` | — |
 | vulnérabilité CRITICAL corrigeable | `build-push`, scan Trivy | PR `pyyaml==5.3.1` sur un sample |
 
-## Preuves d'exécution
+## Exemples d'exécutions
 
-Runs de `main`, verts de bout en bout. Les artefacts sont en bas de chaque page de run
+Runs de référence sur `main`, verts de bout en bout. Les artefacts sont en bas de chaque page de run
 (conservés 90 jours).
 
 | Job | Run | Artefacts | Durée des jobs |
